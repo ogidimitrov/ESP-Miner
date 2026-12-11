@@ -19,6 +19,11 @@
 // the fan to 100 % and cuts clocks, so it must sit ABOVE SHUTDOWN_TEMP.
 #define THROTTLE_TEMP 85.0
 #define SHUTDOWN_TEMP 80.0
+
+// Anything outside this band is a sensor fault, not a temperature: the EMC2101 reports 127 C
+// for an open or shorted remote diode, and -1 means "not initialised". No reading outside the
+// band may trip protection, ramp the fan or shave clocks.
+#define MAX_PLAUSIBLE_TEMP 110.0
 #define SAFE_TEMP 45.0
 
 #define VOLTAGE_START_THROTTLE 4900
@@ -153,8 +158,19 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         // static (manual) fan speed stays quiet instead of ramping. Debounced like the overheat
         // trip below so one bad sensor sample cannot halt an otherwise healthy miner. Uses the
         // ordinary mining_paused path, so nothing is written to NVS and the fan is not touched.
+        //
+        // Only a *plausible* reading may trip it. A faulted remote diode reads 127 C (see
+        // EMC2101_get_external_temp), which is what the sensor reports while the ASIC is
+        // unpowered; acting on that latched the miner off at boot on 2026-12-06 and it stayed
+        // off for five days, because nothing ever cleared the flag.
+        const float chip_temp = power_management->chip_temp_avg;
+        const bool chip_temp_valid = chip_temp > 0.0f && chip_temp <= MAX_PLAUSIBLE_TEMP;
+
         static uint16_t shutdown_samples = 0;
-        if (power_management->chip_temp_avg > SHUTDOWN_TEMP) {
+        static uint16_t cooldown_samples = 0;
+        static bool cut_off_latched = false;
+
+        if (chip_temp_valid && chip_temp > SHUTDOWN_TEMP) {
             if (shutdown_samples < OVERHEAT_CONFIRM_SAMPLES) {
                 shutdown_samples++;
             }
@@ -162,8 +178,25 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             shutdown_samples = 0;
         }
         if (shutdown_samples >= OVERHEAT_CONFIRM_SAMPLES && !sys_module->mining_paused) {
-            ESP_LOGE(TAG, "CHIP %.1fC EXCEEDS %.0fC CUT-OFF - shutting down mining (fan speed left as configured)", power_management->chip_temp_avg, SHUTDOWN_TEMP);
+            ESP_LOGE(TAG, "CHIP %.1fC EXCEEDS %.0fC CUT-OFF - shutting down mining (fan speed left as configured)", chip_temp, SHUTDOWN_TEMP);
             sys_module->mining_paused = true;
+            cut_off_latched = true;
+        }
+
+        // Resume by itself once the die is comfortably cool again. A cut-off that never clears
+        // is the worse failure mode: the miner sits stopped until a human notices.
+        if (cut_off_latched && chip_temp_valid && chip_temp < SHUTDOWN_TEMP - 15.0f) {
+            if (cooldown_samples < OVERHEAT_CONFIRM_SAMPLES) {
+                cooldown_samples++;
+            }
+            if (cooldown_samples >= OVERHEAT_CONFIRM_SAMPLES) {
+                ESP_LOGW(TAG, "CHIP cooled to %.1fC - resuming mining after thermal cut-off", chip_temp);
+                sys_module->mining_paused = false;
+                cut_off_latched = false;
+                cooldown_samples = 0;
+            }
+        } else {
+            cooldown_samples = 0;
         }
 
         // User pause, hardware fault, or all pools unreachable
@@ -182,9 +215,12 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             continue;
         }
 
-        bool asic_overheat =
-            power_management->chip_temp_avg > THROTTLE_TEMP
-            || power_management->chip_temp2_avg > THROTTLE_TEMP;
+        // Same plausibility rule as the cut-off above: a faulted sensor reads 127 C and must
+        // not be able to trigger a throttle, which also shaves 100 MHz / 100 mV into NVS.
+        const float chip_temp2 = power_management->chip_temp2_avg;
+        const bool chip_temp2_valid = chip_temp2 > 0.0f && chip_temp2 <= MAX_PLAUSIBLE_TEMP;
+        bool asic_overheat = (chip_temp_valid && chip_temp > THROTTLE_TEMP)
+                             || (chip_temp2_valid && chip_temp2 > THROTTLE_TEMP);
 
         // Require the condition to persist before acting. A single glitched thermal sample
         // has been observed on this board jumping 60.4 C -> 86.6 C in 300 ms on a die that was
