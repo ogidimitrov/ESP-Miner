@@ -24,6 +24,9 @@
 // for an open or shorted remote diode, and -1 means "not initialised". No reading outside the
 // band may trip protection, ramp the fan or shave clocks.
 #define MAX_PLAUSIBLE_TEMP 110.0
+
+// How long a latched cut-off waits before retrying, at POLL_RATE 100 ms (120 s).
+#define CUTOFF_DWELL_SAMPLES 1200
 #define SAFE_TEMP 45.0
 
 #define VOLTAGE_START_THROTTLE 4900
@@ -167,7 +170,6 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         const bool chip_temp_valid = chip_temp > 0.0f && chip_temp <= MAX_PLAUSIBLE_TEMP;
 
         static uint16_t shutdown_samples = 0;
-        static uint16_t cooldown_samples = 0;
         static bool cut_off_latched = false;
 
         if (chip_temp_valid && chip_temp > SHUTDOWN_TEMP) {
@@ -183,20 +185,29 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             cut_off_latched = true;
         }
 
-        // Resume by itself once the die is comfortably cool again. A cut-off that never clears
-        // is the worse failure mode: the miner sits stopped until a human notices.
-        if (cut_off_latched && chip_temp_valid && chip_temp < SHUTDOWN_TEMP - 15.0f) {
-            if (cooldown_samples < OVERHEAT_CONFIRM_SAMPLES) {
-                cooldown_samples++;
+        // Resume by itself, but NOT from the chip's own diode: mining_stop() cuts ASIC power and
+        // sets ASIC_initalized = false, so chip_temp reads -1 for as long as the cut-off holds.
+        // That is why the first version of this never cleared - the miner stayed off for a day.
+        // The VR sensor stays powered, so judge the cooldown on it, and require a dwell so a
+        // persistent fault shows up as a slow, logged retry loop rather than a rapid one.
+        static uint16_t latched_samples = 0;
+        if (cut_off_latched) {
+            if (latched_samples < 0xFFFF) {
+                latched_samples++;
             }
-            if (cooldown_samples >= OVERHEAT_CONFIRM_SAMPLES) {
-                ESP_LOGW(TAG, "CHIP cooled to %.1fC - resuming mining after thermal cut-off", chip_temp);
+            const float vr_temp = power_management->vr_temp;
+            const bool vr_valid = vr_temp > 0.0f && vr_temp <= MAX_PLAUSIBLE_TEMP;
+            const bool cool = vr_valid && vr_temp < SHUTDOWN_TEMP - 20.0f;
+            const bool dwelled = latched_samples >= CUTOFF_DWELL_SAMPLES;
+            if (cool && dwelled) {
+                ESP_LOGW(TAG, "VR %.1fC after %us - resuming mining after thermal cut-off",
+                         vr_temp, (unsigned)(CUTOFF_DWELL_SAMPLES * POLL_RATE / 1000));
                 sys_module->mining_paused = false;
                 cut_off_latched = false;
-                cooldown_samples = 0;
+                latched_samples = 0;
             }
         } else {
-            cooldown_samples = 0;
+            latched_samples = 0;
         }
 
         // User pause, hardware fault, or all pools unreachable
