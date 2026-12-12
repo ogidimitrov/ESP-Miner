@@ -141,11 +141,16 @@ float EMC2101_get_external_temp(void)
         signed_reading |= 0xF800;  // Set upper bits to extend the sign
     }
 
-    if (signed_reading == EMC2101_TEMP_FAULT_OPEN_CIRCUIT) {
-        ESP_LOGE(TAG, "EMC2101 TEMP_FAULT_OPEN_CIRCUIT: %04X", signed_reading);
-    }
-    if (signed_reading == EMC2101_TEMP_FAULT_SHORT) {
-        ESP_LOGE(TAG, "EMC2101 TEMP_FAULT_SHORT: %04X", signed_reading);
+    // The two documented fault codes are not temperatures: 0x3F8 is an open remote diode and
+    // 0x3FF a shorted one. Dividing them by 8 yields 127.0 C and 127.9 C - which is exactly
+    // what this sensor reports while the ASIC is unpowered. That phantom 127 C tripped the
+    // firmware's thermal cut-off at boot on 2026-12-06 and latched the miner off for five
+    // days, so report "unknown" instead and let the callers skip implausible readings.
+    if (signed_reading == EMC2101_TEMP_FAULT_OPEN_CIRCUIT || signed_reading == EMC2101_TEMP_FAULT_SHORT) {
+        ESP_LOGW(TAG, "EMC2101 diode fault 0x%04X (%s) - temperature unavailable",
+                 signed_reading,
+                 signed_reading == EMC2101_TEMP_FAULT_OPEN_CIRCUIT ? "open circuit" : "short");
+        return -1;
     }
 
     // Convert the signed reading to temperature in Celsius
