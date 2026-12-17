@@ -275,6 +275,7 @@ void SYSTEM_init_system(GlobalState * GLOBAL_STATE)
     ESP_LOGI(TAG, "Initial overheat_mode value: %d", module->overheat_mode);
 
     module->mining_paused = false;
+    module->mining_pause_reason = MINING_PAUSE_NONE;
     module->pools_unavailable = false;
 
     //Initialize power_fault fault mode
@@ -653,6 +654,7 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
             if (!payout_guard_tripped) {
                 payout_guard_tripped = true;
                 GLOBAL_STATE->SYSTEM_MODULE.mining_paused = true;
+                GLOBAL_STATE->SYSTEM_MODULE.mining_pause_reason = MINING_PAUSE_PAYOUT;
                 if (!pays_us) {
                     ESP_LOGE(TAG, "PAYOUT GUARD: job %s does not pay %s - mining STOPPED",
                              job->job_id, BITAXE_REQUIRED_PAYOUT_ADDRESS);
@@ -668,7 +670,11 @@ void SYSTEM_decode_and_apply_coinbase(GlobalState * GLOBAL_STATE, const miner_jo
             }
         } else if (payout_guard_tripped) {
             payout_guard_tripped = false;
-            GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
+            // Only lift a pause the guard itself set; never clear a user/thermal pause.
+            if (GLOBAL_STATE->SYSTEM_MODULE.mining_pause_reason == MINING_PAUSE_PAYOUT) {
+                GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
+                GLOBAL_STATE->SYSTEM_MODULE.mining_pause_reason = MINING_PAUSE_NONE;
+            }
             ESP_LOGI(TAG, "PAYOUT GUARD: template pays %s in full (%llu sat) - resuming",
                      BITAXE_REQUIRED_PAYOUT_ADDRESS, paid_to_us);
         } else if (!payout_guard_verified) {

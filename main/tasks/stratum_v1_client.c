@@ -251,8 +251,11 @@ esp_err_t stratum_v1_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             break;
         }
 
-        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
-            ESP_LOGI(TAG, "Mining paused, disconnecting from pool");
+        // Do NOT disconnect on mining_paused: the session has to stay up so the payout
+        // guard (which clears only on a fresh, fully-paying template) can see new work.
+        // A paused miner has the ASIC powered down, so it neither hashes nor submits.
+        if (GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+            ESP_LOGI(TAG, "Hardware fault, disconnecting from pool");
             run_result = ESP_OK;
             break;
         }

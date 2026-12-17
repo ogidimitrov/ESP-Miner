@@ -748,8 +748,10 @@ esp_err_t stratum_v2_run(GlobalState *GLOBAL_STATE, uint16_t pool_idx)
             break;
         }
 
-        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
-            ESP_LOGI(TAG, "Mining paused, disconnecting from SV2 pool");
+        // Keep the session alive while paused, as in the v1 client: the payout guard needs
+        // fresh work to clear itself. Only a hardware fault tears the connection down.
+        if (GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+            ESP_LOGI(TAG, "Hardware fault, disconnecting from SV2 pool");
             run_result = ESP_OK;
             break;
         }
