@@ -83,7 +83,14 @@ static void generate_work_from_miner_job(GlobalState *GLOBAL_STATE, const miner_
     }
 
     if (!GLOBAL_STATE->ASIC_initalized) {
-        ESP_LOGW(TAG, "ASIC not initialized, skipping job send");
+        // At POLL_RATE this fires twice a second and used to fill the whole log ring in
+        // ~50 minutes, wiping the evidence of whatever paused the miner. Log once a minute.
+        static int64_t last_notice_us = 0;
+        int64_t now_us = esp_timer_get_time();
+        if (now_us - last_notice_us >= 60LL * 1000 * 1000) {
+            last_notice_us = now_us;
+            ESP_LOGW(TAG, "ASIC not initialized, skipping job send");
+        }
         free(next_job->jobid);
         free(next_job->extranonce2);
         free(next_job);

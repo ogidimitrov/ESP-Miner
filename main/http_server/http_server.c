@@ -1405,6 +1405,7 @@ static esp_err_t POST_mining_pause(httpd_req_t * req)
     }
 
     GLOBAL_STATE->SYSTEM_MODULE.mining_paused = true;
+    GLOBAL_STATE->SYSTEM_MODULE.mining_pause_reason = MINING_PAUSE_USER;
     ESP_LOGI(TAG, "Mining paused by API request");
 
     httpd_resp_set_type(req, "application/json");
@@ -1431,6 +1432,7 @@ static esp_err_t POST_mining_resume(httpd_req_t * req)
     }
 
     GLOBAL_STATE->SYSTEM_MODULE.mining_paused = false;
+    GLOBAL_STATE->SYSTEM_MODULE.mining_pause_reason = MINING_PAUSE_NONE;
     ESP_LOGI(TAG, "Mining resumed by API request");
 
     httpd_resp_set_type(req, "application/json");

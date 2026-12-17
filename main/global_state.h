@@ -36,6 +36,15 @@ typedef struct PoolConfig
     bool sv2_require_auth;
 } PoolConfig;
 
+// Why mining is paused. Exposed as miningPausedReason in /api/system/info so a
+// 0 GH/s state can be told apart from a user pause without reading the log.
+typedef enum {
+    MINING_PAUSE_NONE = 0,
+    MINING_PAUSE_USER,
+    MINING_PAUSE_PAYOUT,
+    MINING_PAUSE_THERMAL,
+} MiningPauseReason;
+
 #define DIFF_STRING_SIZE 10
 #define MAX_BLOCK_SIGNALS 8
 #define MAX_BLOCK_SIGNAL_LEN 16
@@ -102,6 +111,7 @@ typedef struct SystemModule
     char pool_connection_info[64];
     bool overheat_mode;
     bool mining_paused;
+    MiningPauseReason mining_pause_reason;
     bool pools_unavailable;
     uint16_t power_fault;
     uint32_t lastClockSync;

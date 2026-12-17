@@ -11,6 +11,7 @@
 #include "asic_init.h"
 #include "asic_reset.h"
 #include "driver/uart.h"
+#include "esp_timer.h"
 
 #define POLL_RATE 100
 #define MAX_TEMP 90.0
@@ -182,6 +183,7 @@ void POWER_MANAGEMENT_task(void * pvParameters)
         if (shutdown_samples >= OVERHEAT_CONFIRM_SAMPLES && !sys_module->mining_paused) {
             ESP_LOGE(TAG, "CHIP %.1fC EXCEEDS %.0fC CUT-OFF - shutting down mining (fan speed left as configured)", chip_temp, SHUTDOWN_TEMP);
             sys_module->mining_paused = true;
+            sys_module->mining_pause_reason = MINING_PAUSE_THERMAL;
             cut_off_latched = true;
         }
 
@@ -202,7 +204,10 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             if (cool && dwelled) {
                 ESP_LOGW(TAG, "VR %.1fC after %us - resuming mining after thermal cut-off",
                          vr_temp, (unsigned)(CUTOFF_DWELL_SAMPLES * POLL_RATE / 1000));
-                sys_module->mining_paused = false;
+                if (sys_module->mining_pause_reason == MINING_PAUSE_THERMAL) {
+                    sys_module->mining_paused = false;
+                    sys_module->mining_pause_reason = MINING_PAUSE_NONE;
+                }
                 cut_off_latched = false;
                 latched_samples = 0;
             }
@@ -216,8 +221,20 @@ void POWER_MANAGEMENT_task(void * pvParameters)
             mining_stop(GLOBAL_STATE);
             is_paused = true;
         } else if (!wants_stop && is_paused) {
-            mining_start(GLOBAL_STATE);
-            is_paused = false;
+            // mining_start() returns 0 when the ASIC does not answer. That result used to be
+            // ignored and is_paused cleared anyway, leaving mining_paused=false with the ASIC
+            // uninitialised - a silent 0 GH/s with no retry at all. Keep the paused state and
+            // try again every 30 s until the chip comes back.
+            static int64_t next_start_attempt_us = 0;
+            if (esp_timer_get_time() >= next_start_attempt_us) {
+                if (mining_start(GLOBAL_STATE) > 0) {
+                    is_paused = false;
+                    next_start_attempt_us = 0;
+                } else {
+                    next_start_attempt_us = esp_timer_get_time() + 30LL * 1000 * 1000;
+                    ESP_LOGE(TAG, "ASIC init failed - retrying start in 30 s");
+                }
+            }
         }
 
         // If we've paused or have a hardware fault, skip doing anything else

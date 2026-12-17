@@ -35,11 +35,23 @@ static void update_fan_speed(GlobalState * GLOBAL_STATE, float target_perc, cons
         }
     }
     if (target_changed) {
-        GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = target_perc;
         if (Thermal_set_fan_percent(&GLOBAL_STATE->DEVICE_CONFIG, target_perc / 100.0f) != ESP_OK) {
-            ESP_LOGE(TAG, "FATAL: Fan Control Failed (%s). Flagging hardware fault.", context);
-            GLOBAL_STATE->SYSTEM_MODULE.hardware_fault = true;
-            snprintf(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg, sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg), "Fan Control Failed (%s)", context);
+            // Leave fan_perc untouched so target_changed stays true and the next poll retries.
+            // hardware_fault used to latch forever after a single failed I2C write.
+            if (!GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+                ESP_LOGE(TAG, "FATAL: Fan Control Failed (%s). Flagging hardware fault.", context);
+                GLOBAL_STATE->SYSTEM_MODULE.hardware_fault = true;
+                snprintf(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg, sizeof(GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg), "Fan Control Failed (%s)", context);
+            }
+            return;
+        }
+        GLOBAL_STATE->POWER_MANAGEMENT_MODULE.fan_perc = target_perc;
+        if (GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+            // Fan control is the only source of hardware_fault, so a successful write means
+            // the transient controller failure is over.
+            GLOBAL_STATE->SYSTEM_MODULE.hardware_fault = false;
+            GLOBAL_STATE->SYSTEM_MODULE.hardware_fault_msg[0] = '\0';
+            ESP_LOGI(TAG, "Fan control responding again - clearing hardware fault");
         }
     }
 }

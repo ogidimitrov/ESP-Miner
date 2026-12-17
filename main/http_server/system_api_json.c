@@ -98,6 +98,16 @@ static void system_api_add_telemetry(cJSON *root, GlobalState *g) {
     cJSON_AddNumberToObject(root, "totalLog2Work", SYSTEM_noinit_get_total_log2_work());
     cJSON_AddFloatToObject(root, "cpuUsage", g->SYSTEM_MODULE.cpu_usage);
     cJSON_AddBoolToObject(root, "miningPaused", g->SYSTEM_MODULE.mining_paused);
+    if (g->SYSTEM_MODULE.mining_paused) {
+        const char *reason = "unknown";
+        switch (g->SYSTEM_MODULE.mining_pause_reason) {
+            case MINING_PAUSE_USER:    reason = "user"; break;
+            case MINING_PAUSE_PAYOUT:  reason = "payout-guard"; break;
+            case MINING_PAUSE_THERMAL: reason = "thermal"; break;
+            default: break;
+        }
+        cJSON_AddStringToObject(root, "miningPausedReason", reason);
+    }
     cJSON_AddNumberToObject(root, "overheat_mode", g->SYSTEM_MODULE.overheat_mode ? 1 : 0);
     cJSON_AddStringToObject(root, "wifiStatus", g->SYSTEM_MODULE.wifi_status);
 
