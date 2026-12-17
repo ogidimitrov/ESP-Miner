@@ -150,7 +150,12 @@ void stratum_task(void *pvParameters)
     }
 
     while (1) {
-        if (GLOBAL_STATE->SYSTEM_MODULE.mining_paused || GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
+        // Keep the stratum session alive while mining is paused. The payout guard clears only
+        // when it sees a new template, and it runs in the job-decode path; skipping this loop
+        // entirely on mining_paused meant a guard trip could never clear itself once the pool
+        // session ended, leaving the miner at 0 GH/s until a human resumed it. A paused miner
+        // does not hash or submit shares, so keeping the connection open costs nothing.
+        if (GLOBAL_STATE->SYSTEM_MODULE.hardware_fault) {
             vTaskDelay(1000 / portTICK_PERIOD_MS);
             continue;
         }
